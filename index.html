@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Under-5 register</title><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#12623f"><link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:#f3f7f4;--card:#fff;--ink:#14231c;--line:#b9cec2;--g:#12623f;--on:#fff;--warn:#9a4d00}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a15;--card:#17261f;--ink:#e6efe9;--line:#365045;--g:#6fce9f;--on:#08130e;--warn:#ffb866}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{border-bottom:6px double var(--g);padding:12px 16px}h1{font:700 1.4rem Georgia,serif;margin:0}
+main{max-width:900px;margin:auto;padding:12px}nav{display:flex;flex-wrap:wrap;gap:6px}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:8px;box-sizing:border-box;max-width:100%}
+button{cursor:pointer}button.p{background:var(--g);color:var(--on);border-color:var(--g)}
+label{display:block;margin:8px 0;font-size:.9rem}label>input,label>select,textarea{display:block;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 12px}
+.row{display:block;width:100%;text-align:left;border-width:0 0 1px;border-radius:0}
+.w{color:var(--warn)}#msg{position:fixed;left:8px;right:8px;bottom:8px;margin:0;padding:12px;background:var(--card);border:2px solid var(--warn);border-radius:6px;font-weight:600;z-index:9}#msg:empty{display:none}#lock{position:fixed;inset:0;background:var(--bg);padding:32px 16px;text-align:center;z-index:20}#lock[hidden]{display:none}body.locked header,body.locked main{visibility:hidden}@media print{:root{--bg:#fff;--card:#fff;--ink:#000}nav,.noprint,#msg{display:none}}#view{padding-bottom:90px}
+</style></head><body>
+<div id="lock" hidden><h2>Register locked</h2><input id="lp" type="password" inputmode="numeric" aria-label="PIN" placeholder="PIN"> <button class="p" id="lb">Unlock</button><p id="lm" role="alert"></p></div>
+<header><h1>Under-5 register</h1><div id="count"></div></header>
+<main><nav><button data-v="list">Children</button><button data-v="fu">Follow-up</button><button data-v="form">Add child</button><button data-v="mg">Paper register</button><button data-v="imp">Import from Excel</button><button data-v="rp">Reports</button><button data-v="bak">Backup</button></nav>
+<p id="msg" role="status"></p><div id="view"></div></main>
+<script>
+const KEY='u5reg1',$=s=>document.querySelector(s);
+const DOSES=['BCG','BCG repeat','OPV 0','Penta 1','OPV 1','PCV 1','Rota 1','Penta 2','OPV 2','PCV 2','Rota 2','Penta 3','OPV 3','PCV 3','IPV (14 wks)','MR 1','TCV','IPV (9 mos)','MR 2','Malaria 1 (5 mos)','Malaria 2 (6 mos)','Malaria 3 (7 mos)','Malaria 4 (22 mos)'];
+const HEAD=['BCG (Birth)','BCG Repeated (no scar)','OPV 0 (Birth)','Pentavalent 1 (6 Wks)','OPV 1 (6 Wks)','PCV 1 (6 Wks)','Rotavirus 1 (6 Wks)','Pentavalent 2 (10 Wks)','OPV 2 (10 Wks)','PCV 2 (10 Wks)','Rotavirus 2 (10 Wks)','Pentavalent 3 (14 Wks)','OPV 3 (14 Wks)','PCV 3 (14 Wks)','IPV (14 Wks)','MR 1 (9 Mos)','TCV (9 Mos)','IPV (9 Mos)','MR 2 (15 Mos)','Malaria 1 (5 Mos)','Malaria 2 (6 Mos)','Malaria 3 (7 Mos)','Malaria 4 (22 Mos)'];
+const F=[['reg','Registration Number (ID)'],['regDate','Date of Registration'],['name',"Child's Full Name"],['dob','Date of Birth (DD/MM/YYYY)'],['sex','Sex (M/F)'],['bw','Birth Weight (kg)'],['carer','Mother / Caregiver Name'],['phone','Mobile Phone Number'],['ta','Traditional Authority (T/A)'],['village','Village / Community Name'],['area','Health Surveillance Assistant (HSA) Area']];
+let db=[],ok=true,editing=null,pending=[];
+try{db=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){ok=false}
+const say=t=>$('#msg').textContent=t;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm=s=>String(s??'').toLowerCase().replace(/\([^)]*dd[^)]*\)/,'').replace(/[^a-z0-9]/g,'');
+function save(){if(!ok){say('Saved records could not be read, so nothing will be written over them.');return false}
+try{localStorage.setItem(KEY,JSON.stringify(db));return true}catch(e){say('NOT SAVED: this browser is blocking or out of storage.');return false}}
+function date(s){s=String(s).trim();let m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2}|\d{4})$/),y,mo,d;
+if(m){d=+m[1];mo=+m[2];y=+m[3];if(y<100)y+=2000}else if(m=s.match(/^(\d{4})-(\d\d)-(\d\d)$/)){y=+m[1];mo=+m[2];d=+m[3]}else return null;
+const t=new Date(Date.UTC(y,mo-1,d));return t.getUTCMonth()==mo-1&&t.getUTCDate()==d&&t<=new Date()?t.toISOString().slice(0,10):null}
+const show=d=>d?d.split('-').reverse().join('/'):'';
+const dup=(c,list)=>list.find(o=>o.id!==c.id&&((c.reg&&o.reg===c.reg)||(c.dob&&norm(o.name)===norm(c.name)&&o.dob===c.dob)));
+/*E*/
+const AGE=[0,null,0,42,42,42,42,70,70,70,70,98,98,98,98,'9m','9m','9m','15m','5m','6m','7m','22m'];
+const PREV={7:3,8:4,9:5,10:6,11:7,12:8,13:9,17:14,18:15,20:19,21:20,22:21};
+const addD=(d,n)=>new Date(Date.parse(d)+n*864e5).toISOString().slice(0,10);
+const addM=(d,n)=>{const t=new Date(d);t.setUTCMonth(t.getUTCMonth()+n);return t.toISOString().slice(0,10)};
+const at_=(dob,a)=>typeof a==='number'?addD(dob,a):addM(dob,parseInt(a));
+const done=x=>x&&(x.s==='dated'||x.s==='nodate');
+function stat(c,today,mal){return AGE.map((a,i)=>{const x=c.doses[i],p=c.doses[PREV[i]],r=(k,due,note)=>({i,k,due,note});
+if(x&&x.s==='dated'){let n='';if(c.dob&&a!==null&&x.d<addD(at_(c.dob,a),-4))n='given before the usual age';if(p&&p.s==='dated'&&x.d<addD(p.d,28))n='less than 4 weeks after the earlier dose';return r('Completed','',n)}
+if(x&&x.s==='nodate')return r('Completed, date unknown');
+if(a===null||(i>=19&&!mal))return null;
+if(!c.dob)return r('Unknown');
+if((i===2&&today>addD(c.dob,14))||((i===6||i===10)&&today>=addM(c.dob,24)))return null;
+let due=at_(c.dob,a);const byAge=due;
+if(p&&p.s==='dated'&&addD(p.d,28)>due)due=addD(p.d,28);
+if(today<addD(due,-14))return r('Not yet eligible',due);
+if((!x||x.s==='illegible')&&today>=due&&(x||byAge<addD(c.added||today,-28)))return r('Unknown',due);
+if(i in PREV&&!done(p))return r('Waiting for earlier dose',due);
+const n=p&&p.s==='nodate'?'check date of earlier dose':'';
+if(today<due)return r('Upcoming',due,n);
+return r(today>addD(due,28)?'Overdue':'Due',due,n)}).filter(Boolean)}
+/*X*/
+const now=()=>new Date().toISOString().slice(0,10);
+const active=c=>!c.dob||now()<addM(c.dob,60);
+let mal=null;try{const m=localStorage.getItem(KEY+'m');if(m!==null)mal=m==='1'}catch(e){}
+function setMal(v){mal=v;try{localStorage.setItem(KEY+'m',v?'1':'0')}catch(x){}}
+function ask(){$('#view').innerHTML=`<h2>Does your area give the malaria vaccine?</h2><p>This decides whether children are listed as due for it. You can change it later under Follow-up.</p><button id="my">Yes, it does</button> <button id="mn">No, it does not</button>`;
+$('#my').onclick=()=>{setMal(true);go('list')};$('#mn').onclick=()=>{setMal(false);go('list')}}
+function stamp(){let n=0;db.forEach(c=>{if(!c.added){c.added=now();n++}});if(n)save()}
+let regs=[],mctx=null;try{regs=JSON.parse(localStorage.getItem(KEY+'r')||'[]')}catch(e){ok=false}
+const saveRegs=()=>{if(!ok)return false;try{localStorage.setItem(KEY+'r',JSON.stringify(regs));return true}catch(e){say('NOT SAVED: storage is blocked or full.');return false}};
+const verify=c=>c.mig.draft||!c.dob||c.check||Object.values(c.doses).some(x=>x.s==='illegible');
+function merge(m,n){const t={...m,doses:{...m.doses},mig:m.mig||n.mig},clash=[];
+for(const[k]of F)if(!t[k])t[k]=n[k];
+for(const[i,x]of Object.entries(n.doses)){const o=t.doses[i];if(!o||o.s==='illegible'||(o.s==='nodate'&&x.s==='dated'))t.doses[i]=x;
+else if((o.s==='dated'&&x.s==='dated'&&o.d!==x.d)||(o.s==='no'&&done(x))||(done(o)&&x.s==='no'))clash.push(DOSES[i]+': paper register shows '+(x.d?show(x.d):x.s==='no'?'not given':'given'))}
+t.notes=[m.notes,n.notes,...clash].filter(Boolean).join('; ');if(clash.length)t.check=true;return t}
+function mg(){mctx=null;$('#view').innerHTML=`<h2>Paper register migration</h2>${regs.map(r=>{const all=db.filter(c=>c.mig&&c.mig.rid===r.id),d=all.filter(c=>!c.mig.draft).length,v=all.filter(verify);
+return`<h3>${esc(r.village)}: ${esc(r.book)}</h3><label>Children in this register (estimate)<input type="number" min="0" data-t="${r.id}" value="${r.total}"></label><p>Digitized ${d}, remaining ${Math.max(0,r.total-d)}, progress ${r.total?Math.min(100,Math.round(d/r.total*100)):0}%, drafts ${all.length-d}, to verify ${v.length}</p><progress max="${r.total||1}" value="${d}"></progress> <button class="p" data-m="${r.id}">Enter next child</button>${v.map(c=>`<button class="row" data-id="${c.id}">Verify: ${esc(c.name)}, page ${esc(c.mig.page)}, row ${esc(c.mig.row)}</button>`).join('')}`}).join('')}
+<h3>Add a paper register</h3><div class="grid"><label>Village<input id="rv"></label><label>Register name<input id="rb" placeholder="e.g. Book 1"></label><label>Estimated children<input id="rt" type="number" min="0"></label></div><button id="ra">Add register</button>`;
+$('#ra').onclick=()=>{const village=$('#rv').value.trim(),book=$('#rb').value.trim();if(!village||!book)return say('Enter the village and register name.');
+regs.push({id:newId(),village,book,total:+$('#rt').value||0});if(saveRegs())mg();else regs.pop()};
+document.querySelectorAll('[data-t]').forEach(e=>e.onchange=()=>{regs.find(r=>r.id===e.dataset.t).total=+e.value||0;if(saveRegs())mg()});
+document.querySelectorAll('[data-m]').forEach(e=>e.onclick=()=>{mctx=regs.find(r=>r.id===e.dataset.m);editing=null;go('form')})}
+
+function dl(name,rows){const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}));a.download=name+'-'+now()+'.csv';a.click()}
+const table=r=>`<div style="overflow-x:auto"><table border="1" cellpadding="5" style="border-collapse:collapse">${r.map((x,i)=>`<tr>${x.map(v=>`<${i?'td':'th'}>${esc(v)}</${i?'td':'th'}>`).join('')}</tr>`).join('')}</table></div>`;
+function pdf(name,head,tables){const L=[...head,''];
+for(const t of tables){const w=t[0].map((_,i)=>Math.min(30,Math.max(...t.map(r=>String(r[i]??'').length)))+2);t.forEach(r=>L.push(r.map((v,i)=>String(v??'').slice(0,w[i]-2).padEnd(w[i])).join('')));L.push('')}
+const lines=L.flatMap(l=>l.match(/.{1,140}/g)||['']),pages=[];while(lines.length)pages.push(lines.splice(0,44));
+const clean=t=>t.replace(/[\u2018\u2019]/g,"'").replace(/[^\x20-\x7e\xa0-\xff]/g,'?').replace(/[\\()]/g,'\\$&');
+const o=['<</Type/Catalog/Pages 2 0 R>>',`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_,i)=>4+i*2+' 0 R').join(' ')}]>>`,'<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>'];
+pages.forEach((pg,i)=>{const t='BT /F 9 Tf 12 TL 36 559 Td\n'+pg.map(l=>`(${clean(l)}) Tj T*`).join('\n')+'\nET';o.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 842 595]/Resources<</Font<</F 3 0 R>>>>/Contents ${5+i*2} 0 R>>`,`<</Length ${t.length}>>\nstream\n${t}\nendstream`)});
+let d='%PDF-1.4\n';const x=o.map((v,i)=>{const at=d.length;d+=`${i+1} 0 obj\n${v}\nendobj\n`;return String(at).padStart(10,'0')+' 00000 n \n'}),xr=d.length;
+d+=`xref\n0 ${o.length+1}\n0000000000 65535 f \n${x.join('')}trailer\n<</Size ${o.length+1}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`;
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([Uint8Array.from(d,c=>c.charCodeAt(0))],{type:'application/pdf'}));a.download=name+'-'+now()+'.pdf';a.click();say('PDF saved. Look in your Downloads folder.')}
+function rp(){const kids=db.filter(active).map(c=>({c,s:stat(c,now(),mal)}));
+const sum=(n,k)=>{const has=(x,t)=>x.s.some(d=>d.k===t);return[n,k.length,k.filter(x=>x.s.every(d=>d.k.startsWith('Completed')||d.k==='Not yet eligible'||d.k==='Upcoming')).length,k.filter(x=>has(x,'Overdue')).length,k.filter(x=>has(x,'Due')).length,k.filter(x=>has(x,'Unknown')).length]};
+const V=[['Village','Children','Up to date','With overdue','With due now','History to check'],...[...new Set(kids.map(x=>x.c.village))].sort().map(v=>sum(v||'Unknown',kids.filter(x=>x.c.village===v))),sum('Whole catchment',kids)];
+const A=[['Vaccine dose','Given','Due','Overdue','Unknown','Waiting for earlier dose']];DOSES.forEach((n,i)=>{const d=kids.map(x=>x.s.find(y=>y.i===i)).filter(Boolean);if(!d.length)return;const c=t=>d.filter(y=>y.k.startsWith(t)).length;A.push([n,c('Completed'),d.filter(y=>y.k==='Due').length,c('Overdue'),c('Unknown'),c('Waiting')])});
+$('#view').innerHTML=`<h2>Report, ${show(now())}</h2><p>Children under five. Unknown history is counted separately and does not mean missed.</p>${table(V)}<h3>By vaccine dose</h3>${table(A)}<p class="noprint"><button class="p" id="pr">Download PDF</button> <button id="ev">Village summary (Excel)</button> <button id="ea">Dose summary (Excel)</button> <button id="er">Whole register (Excel)</button></p>`;
+$('#pr').onclick=()=>pdf('report',['Under-5 immunization report, '+show(now()),'Unknown history is counted separately and does not mean missed.'],[V,A]);$('#ev').onclick=()=>dl('villages',V);$('#ea').onclick=()=>dl('doses',A);
+$('#er').onclick=()=>{const known=[...F.map(f=>f[1]),...HEAD,'Remarks / Defaulter Follow-up Notes'],seen=new Set(known.map(norm)),extra=[...new Set(db.flatMap(c=>Object.keys(c.raw||{})))].filter(k=>k&&!seen.has(norm(k)));
+dl('register',[[...known,...extra],...db.map(c=>[...F.map(([k])=>k==='dob'||k==='regDate'?show(c[k]):c[k]),...HEAD.map((l,i)=>{const x=c.doses[i];return!x?'':x.s==='dated'?show(x.d):x.s==='nodate'?'Yes':x.s==='no'?'Not given':x.raw||'Illegible'}),c.notes,...extra.map(k=>c.raw?.[k])])])}}
+function history(c){const T=[['Vaccine dose','Status','Date given','Due date'],...stat(c,now(),mal).map(x=>[DOSES[x.i],x.k,show(c.doses[x.i]?.d),show(x.due)])];$('#view').innerHTML=`<h2>${esc(c.name)}</h2><p>Number ${esc(c.reg||'none')}, ${esc(c.sex)}, born ${show(c.dob)||'unknown'}, ${esc(c.village)}. Caregiver ${esc(c.carer)} ${esc(c.phone)}. Printed ${show(now())}.</p>${table(T)}<p class="noprint"><button class="p" id="pr">Download PDF</button></p>`;$('#pr').onclick=()=>pdf('child-history',[c.name+', number '+(c.reg||'none'),'Born '+(show(c.dob)||'unknown')+', '+c.sex+', '+c.village,'Caregiver: '+c.carer+' '+c.phone,'Printed '+show(now())],[T])}
+
+const b64=u=>{u=new Uint8Array(u);let t='';for(let i=0;i<u.length;i+=32768)t+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(t)};
+const un=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function keyOf(pw,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
+return crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},k,256)}
+const aes=async(pw,salt,use)=>crypto.subtle.importKey('raw',await keyOf(pw,salt),'AES-GCM',false,[use]);
+async function seal(text,pw){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+return JSON.stringify({u5enc:1,salt:b64(salt),iv:b64(iv),data:b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},await aes(pw,salt,'encrypt'),new TextEncoder().encode(text)))})}
+async function unseal(o,pw){return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(o.iv)},await aes(pw,un(o.salt),'decrypt'),un(o.data)))}
+let pin=null,last=Date.now(),wrong=0,wait=0;try{pin=JSON.parse(localStorage.getItem(KEY+'p'))}catch(e){}
+function lock(){if(!pin)return;document.body.classList.add('locked');$('#lock').hidden=false;$('#lp').value='';$('#lm').textContent=''}
+async function unlock(){if(Date.now()<wait)return $('#lm').textContent='Too many tries. Wait 30 seconds.';
+try{if(b64(await keyOf($('#lp').value,un(pin.salt)))===pin.hash){wrong=0;last=Date.now();$('#lock').hidden=true;document.body.classList.remove('locked');return}}catch(e){return $('#lm').textContent='This browser cannot check the PIN. Open the file in Chrome.'}
+if(++wrong>=5){wrong=0;wait=Date.now()+30000}$('#lm').textContent='Wrong PIN.';$('#lp').value=''}
+$('#lb').onclick=unlock;$('#lp').onkeydown=e=>{if(e.key==='Enter')unlock()};
+const idle=()=>{if(Date.now()-last>3e5&&$('#lock').hidden)lock()};setInterval(idle,10000);document.addEventListener('visibilitychange',idle);
+['pointerdown','keydown','input'].forEach(n=>document.addEventListener(n,()=>{idle();last=Date.now()},true));
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+
+function list(){$('#view').innerHTML=`<div class="grid"><label>Search name or number<input id="q"></label><label>Village<select id="vf"><option value="">All villages</option>${[...new Set(db.map(c=>c.village).filter(Boolean))].sort().map(v=>`<option>${esc(v)}</option>`).join('')}</select></label></div><div id="rows"></div>`;
+const draw=()=>{const q=$('#q').value.toLowerCase(),v=$('#vf').value,r=db.filter(c=>(!v||c.village===v)&&(c.name+' '+c.reg).toLowerCase().includes(q));
+$('#rows').innerHTML=r.map(c=>`<button class="row" data-id="${c.id}"><b>${esc(c.name)}</b> (${esc(c.reg||'no number')})<br>${esc(c.village||'village unknown')}, born ${show(c.dob)||'unknown'}, ${Object.values(c.doses).filter(x=>x.s==='dated'||x.s==='nodate').length} doses recorded</button>`).join('')||'<p>No children to show. Add a child or import your register.</p>'};
+$('#q').oninput=$('#vf').onchange=draw;draw()}
+
+function fu(){const L={Overdue:'Overdue (defaulters)',Due:'Due now',Upcoming:'Due within 14 days',Unknown:'Check history',inc:'Incomplete schedule'};
+$('#view').innerHTML=`<div class="grid"><label>List<select id="k">${Object.entries(L).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><label>Village<select id="vf"><option value="">All villages</option>${[...new Set(db.map(c=>c.village).filter(Boolean))].sort().map(v=>`<option>${esc(v)}</option>`).join('')}</select></label></div><label><input type="checkbox" id="mal"${mal?' checked':''}> My area gives the malaria vaccine</label><div id="rows"></div>`;
+const draw=()=>{const k=$('#k').value,v=$('#vf').value;const r=db.filter(c=>active(c)&&(!v||c.village===v)).map(c=>[c,stat(c,now(),mal).filter(d=>k==='inc'?!d.k.startsWith('Completed')&&d.k!=='Not yet eligible':d.k===k)]).filter(x=>x[1].length);
+$('#rows').innerHTML=`<p><b>${r.length}</b> children</p>`+r.map(([c,d])=>`<button class="row" data-id="${c.id}"><b>${esc(c.name)}</b>, ${esc(c.village||'village unknown')}${c.carer?', caregiver '+esc(c.carer):''} ${esc(c.phone)}<br>${d.map(x=>DOSES[x.i]+(x.due?' ('+show(x.due)+')':'')).join(', ')}</button>`).join('')};
+$('#k').onchange=$('#vf').onchange=draw;$('#mal').onchange=e=>{setMal(e.target.checked);draw()};draw()}
+
+function form(){const c=editing||{doses:{},village:mctx?mctx.village:''},paper=mctx||c.mig;
+$('#view').innerHTML=`<h2>${editing?'Edit child':'Add child'}</h2>${editing?`<button id="hy">Printable history</button><ul>${stat(c,now(),mal).map(x=>`<li${x.k==='Overdue'||x.k==='Unknown'||x.note?' class="w"':''}>${DOSES[x.i]}: ${x.k}${x.due?', '+show(x.due):''}${x.note?' ('+x.note+')':''}</li>`).join('')}</ul>`:''}<div class="grid">${F.map(([k,l])=>`<label>${k==='dob'?'Date of birth (DD/MM/YYYY)':l}<input id="f_${k}" value="${esc(k==='dob'||k==='regDate'?show(c[k]):c[k])}"></label>`).join('')}<label><span>Date of birth is</span><select id="f_est"><option value="">Exact</option><option value="1">Estimated</option></select></label></div>
+${paper?`<div class="grid"><label>Register page<input id="pg" value="${esc(c.mig?.page)}"></label><label>Row<input id="rw" value="${esc(c.mig?.row)}"></label></div><label><input type="checkbox" id="dr"${c.mig?.draft?' checked':''}> Draft: I still need to finish this record</label>${c.check?'<label><input type="checkbox" id="ck"> I have resolved the conflict in the remarks</label>':''}`:''}<h3>Vaccines</h3><p>Same visit date for several vaccines: type it, then tap the visit.</p><input id="vd" placeholder="DD/MM/YYYY" aria-label="Visit date"> ${['Birth','6 wks','10 wks','14 wks','9 mos'].map((t,i)=>`<button data-g="${i}">${t}</button>`).join(' ')}<p>Malaria vaccine: Malawi schedule is 5, 6, 7 and 22 months, in districts that offer it. Leave it as Unknown if you have no information.</p><div class="grid">${DOSES.map((n,i)=>{const x=c.doses[i]||{};return`<label>${n}<select id="s${i}">${[['','Unknown'],['dated','Given, date below'],['nodate','Given, date unknown'],['no','Not given'],['illegible','Illegible']].map(([v,t])=>`<option value="${v}"${x.s===v?' selected':''}>${t}</option>`).join('')}</select><input id="d${i}" placeholder="DD/MM/YYYY" value="${esc(show(x.d))}">${x.raw?`<span class="w">Was written: ${esc(x.raw)}</span>`:''}</label>`}).join('')}</div>
+<label>Remarks<textarea id="f_notes">${esc(c.notes)}</textarea></label><button class="p" id="sv">${mctx?'Save and enter next':'Save child'}</button><div id="dupbox"></div>`;
+const G=[[0,2],[3,4,5,6],[7,8,9,10],[11,12,13,14],[15,16,17]];
+document.querySelectorAll('[data-g]').forEach(e=>e.onclick=()=>{const v=$('#vd').value;if(!date(v))return say('Type a valid visit date first.');G[e.dataset.g].forEach(i=>{$('#d'+i).value=v;$('#s'+i).value='dated'});say(e.textContent+' vaccines filled. Change any that were not given that day.')});
+$('#f_est').value=c.est||'';if(editing)$('#hy').onclick=()=>history(c);
+DOSES.forEach((n,i)=>$('#d'+i).oninput=()=>{if($('#d'+i).value)$('#s'+i).value='dated'});
+let warned='';
+$('#sv').onclick=()=>{const n={...c,id:c.id||newId(),source:c.source||(mctx?'paper':'direct'),added:c.added||now(),doses:{},notes:$('#f_notes').value,est:$('#f_est').value};
+for(const[k]of F)n[k]=$('#f_'+k).value.trim();
+if(!n.name)return say('Enter the child’s name.');
+for(const k of['dob','regDate'])if(n[k]){n[k]=date(n[k]);if(!n[k])return say('Check the dates: use DD/MM/YYYY, not in the future.')}
+for(let i=0;i<DOSES.length;i++){const s=$('#s'+i).value;if(!s)continue;const x={...c.doses[i],s};delete x.d;
+if(s==='dated'){x.d=date($('#d'+i).value);if(!x.d||(n.dob&&x.d<n.dob))return say(DOSES[i]+': the date is invalid or before birth.')}n.doses[i]=x}
+if(paper){n.mig={rid:c.mig?.rid||mctx.id,page:$('#pg').value,row:$('#rw').value,draft:$('#dr').checked};if($('#ck')?.checked)delete n.check}
+const put=(next,msg)=>{const before=db;db=next;if(!save()){db=before;return}editing=null;go(mctx?'form':'list');say(msg);if(mctx)scrollTo(0,0)};
+const add=()=>put(editing?db.map(o=>o.id===n.id?n:o):[...db,n],'Saved '+n.name+'.');
+const m=dup(n,db)||(mctx&&!editing&&db.find(o=>norm(o.name)===norm(n.name)&&norm(o.village)===norm(n.village)));
+if(m&&mctx&&!editing){$('#dupbox').innerHTML=`<p class="w">Already registered? ${esc(m.name)}, born ${show(m.dob)||'unknown'}, ${esc(m.village)}.</p><button id="same">Same child: add these details</button> <button id="diff">Different child: save as new</button>`;
+$('#same').onclick=()=>put(db.map(o=>o.id===m.id?merge(m,n):o),'Added to '+m.name+'.');$('#diff').onclick=add;return say('Possible duplicate. Choose an option below the Save button.')}
+if(m&&warned!==m.id){warned=m.id;return say(`Possible duplicate: ${m.name} (${m.reg}). Press Save again to keep both.`)}
+add()}}
+
+function parse(t){const sep=t.split('\n')[0].includes('\t')?'\t':',',out=[[]];let v='',q=false;
+for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){v+='"';i++}else q=false}else v+=ch}
+else if(ch==='"'&&!v)q=true;else if(ch===sep){out.at(-1).push(v);v=''}else if(ch==='\n'){out.at(-1).push(v);v='';out.push([])}else if(ch!=='\r')v+=ch}
+out.at(-1).push(v);return out.filter(r=>r.some(x=>x.trim()))}
+
+function imp(){$('#view').innerHTML=`<p>In Excel, select the heading row and the child rows, copy, then paste below. A CSV file also works.</p><input type="file" id="file" accept=".csv,.tsv,.txt"><textarea id="paste" rows="8" aria-label="Pasted rows"></textarea>
+<label><input type="checkbox" id="yes"> In my register, “Yes” or “✓” means given, date unknown</label><button id="pv">Preview import</button><div id="out"></div>`;
+$('#file').onchange=async e=>$('#paste').value=await e.target.files[0].text();
+$('#pv').onclick=()=>{const[h,...rows]=parse($('#paste').value);if(!h||!rows.length)return say('Paste the heading row and at least one child.');
+const H=h.map(norm),at=l=>H.indexOf(norm(l)),missing=[...F.map(f=>f[1]),...HEAD].filter(l=>at(l)<0);
+if(at(F[2][1])<0)return say('No “Child’s Full Name” heading found. Include the heading row.');
+pending=[];const issues=[];
+rows.forEach((r,j)=>{const get=l=>(r[at(l)]??'').trim(),c={id:newId()+j,source:'excel',added:now(),doses:{},est:'',raw:Object.fromEntries(h.map((k,i)=>[k.trim(),r[i]??'']))},flag=t=>issues.push(`Row ${j+2}: ${t}`);
+for(const[k,l]of F)c[k]=get(l);
+if(!c.name)return flag('skipped, no name');
+for(const k of['dob','regDate'])if(c[k]){const d=date(c[k]);if(!d)flag(`unreadable date “${c[k]}”, left blank`);c[k]=d||''}
+c.notes=get('Remarks / Defaulter Follow-up Notes');
+HEAD.forEach((l,i)=>{const v=get(l);if(!v)return;const d=date(v);
+if(d&&!(c.dob&&d<c.dob))c.doses[i]={s:'dated',d};else if($('#yes').checked&&/^(yes|y|✓|✔)$/i.test(v))c.doses[i]={s:'nodate'};
+else{c.doses[i]={s:'illegible',raw:v};flag(`${DOSES[i]} “${v}” needs checking`)}});
+const m=dup(c,[...db,...pending]);if(m)return flag(`skipped, possible duplicate of ${m.name} (${m.reg})`);
+pending.push(c)});
+$('#out').innerHTML=`<p><b>${pending.length}</b> of ${rows.length} rows ready to import.</p>${missing.length?`<p class="w">Headings not found: ${missing.map(esc).join(', ')}</p>`:''}<ul>${issues.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>${pending.map(c=>`<div>${esc(c.name)}, born ${show(c.dob)||'unknown'}, ${Object.keys(c.doses).length} vaccine entries</div>`).join('')}<button class="p" id="do">Import these children</button>`;
+say('');$('#do').onclick=()=>{const before=db;db=[...db,...pending];if(!save()){db=before;return}const n=pending.length;pending=[];go('list');say(n+' children imported.')}}}
+
+function bak(){$('#view').innerHTML=`<p>Save a backup after each day’s work and keep a copy off this device. The backup is locked with your password. A forgotten password cannot be recovered.</p><label>Backup password (at least 8 characters)<input type="password" id="bp"></label><label>Type it again<input type="password" id="bp2"></label><button class="p" id="dl">Download backup</button><label>Password of the backup to restore<input type="password" id="rpw"></label><label>Restore from a backup file<input type="file" id="rs" accept=".json"></label><div id="rc"></div><h3>PIN lock</h3><p>${pin?'A PIN is set. The app locks after 5 minutes without use.':'No PIN set.'}</p><label>New PIN (4 to 8 digits)<input type="password" inputmode="numeric" id="p1"></label><label>Type it again<input type="password" inputmode="numeric" id="p2"></label><button id="ps">Save PIN</button> ${pin?'<button id="ln">Lock now</button> <button id="px">Remove PIN</button>':''}`;
+$('#ps').onclick=async()=>{const v=$('#p1').value;if(!/^\d{4,8}$/.test(v)||v!==$('#p2').value)return say('Enter the same 4 to 8 digits twice.');
+try{const salt=crypto.getRandomValues(new Uint8Array(16)),n={salt:b64(salt),hash:b64(await keyOf(v,salt))};localStorage.setItem(KEY+'p',JSON.stringify(n));pin=n;bak();say('PIN saved.')}catch(e){say('The PIN was not saved. Open the file in Chrome.')}};
+if(pin){$('#ln').onclick=lock;$('#px').onclick=()=>{try{localStorage.removeItem(KEY+'p');pin=null;bak();say('PIN removed.')}catch(e){say('Could not remove the PIN.')}}}
+$('#dl').onclick=async()=>{const pw=$('#bp').value;if(pw.length<8||pw!==$('#bp2').value)return say('Enter the same password of at least 8 characters twice.');
+try{const t=await seal(JSON.stringify({children:db,regs}),pw),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/json'}));a.download='under5-backup-'+now()+'.json';a.click();say('Protected backup downloaded.')}catch(e){say('Backup failed. Open the file in Chrome.')}};
+$('#rs').onchange=async e=>{let d;try{d=JSON.parse(await e.target.files[0].text());e.target.value='';if(d.u5enc)d=JSON.parse(await unseal(d,$('#rpw').value));var rr=d.regs||[];d=d.children||d;if(!Array.isArray(d)||!d.every(c=>c.id&&c.doses&&typeof c.name==='string'))throw 0}catch(x){return say('Could not open the file. Check the password and that it is a register backup.')}
+$('#rc').innerHTML=`<p class="w">This replaces the ${db.length} children here with ${d.length} from the file.</p><button id="yr">Replace register</button>`;
+$('#yr').onclick=()=>{const before=db,was=ok;db=d;ok=true;stamp();if(!save()){db=before;ok=was;return}regs=rr;saveRegs();go('list');say('Backup restored.')}}}
+
+const V={list,fu,form,imp,bak,mg,rp};
+function go(v){editing=v==='form'?editing:null;say('');$('#count').textContent=db.length+' children registered';if(mal===null)ask();else V[v]()}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+if(b.dataset.v){editing=null;mctx=null;go(b.dataset.v)}else if(b.dataset.id){mctx=null;editing=db.find(c=>c.id===b.dataset.id);go('form')}});
+if(ok)stamp();go('list');lock();if(!ok)say('Saved records could not be read. Do not clear browser data; restore a backup.');
+
+if('serviceWorker' in navigator&&location.protocol.startsWith('http')){navigator.serviceWorker.register('sw.js');navigator.storage?.persist?.()}
+</script></body></html>
